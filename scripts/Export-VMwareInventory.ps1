@@ -27,6 +27,8 @@ param(
 )
 
 # Prompt for credentials interactively -- never hardcode them in the script
+$ErrorActionPreference = 'Stop'
+$connection = $null
 $cred = Get-Credential -Message "vCenter read-only service account"
 
 if (-not (Test-Path $OutputPath)) {
@@ -36,18 +38,18 @@ if (-not (Test-Path $OutputPath)) {
 $timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
 
 try {
-    Connect-VIServer -Server $vCenterServer -Credential $cred -ErrorAction Stop | Out-Null
+    $connection = Connect-VIServer -Server $vCenterServer -Credential $cred -NotDefault -ErrorAction Stop
 
     Write-Host "Connected to $vCenterServer. Gathering VM inventory..." -ForegroundColor Cyan
 
-    $vmReport = Get-VM | Select-Object `
+    $vmReport = Get-VM -Server $connection | Select-Object `
         Name,
         PowerState,
         @{N = 'NumCpu'; E = { $_.NumCpu } },
         @{N = 'MemoryGB'; E = { [math]::Round($_.MemoryGB, 1) } },
         @{N = 'ProvisionedGB'; E = { [math]::Round($_.ProvisionedSpaceGB, 1) } },
         @{N = 'UsedGB'; E = { [math]::Round($_.UsedSpaceGB, 1) } },
-        @{N = 'Cluster'; E = { (Get-Cluster -VM $_).Name } },
+        @{N = 'Cluster'; E = { (Get-Cluster -Server $connection -VM $_).Name } },
         @{N = 'ESXiHost'; E = { $_.VMHost.Name } },
         @{N = 'GuestOS'; E = { $_.Guest.OSFullName } },
         @{N = 'IPAddress'; E = { ($_.Guest.IPAddress -join ';') } },
@@ -56,32 +58,32 @@ try {
         @{N = 'Notes'; E = { '' } }
 
     $csvPath = Join-Path $OutputPath "vm-inventory-$timestamp.csv"
-    $vmReport | Export-Csv -Path $csvPath -NoTypeInformation
+    $vmReport | Export-Csv -LiteralPath $csvPath -NoTypeInformation
     Write-Host "VM inventory CSV: $csvPath" -ForegroundColor Green
 
     Write-Host "Gathering cluster/host capacity..." -ForegroundColor Cyan
-    $clusterReport = Get-Cluster | Select-Object `
+    $clusterReport = Get-Cluster -Server $connection | Select-Object `
         Name,
-        @{N = 'NumHosts'; E = { ($_ | Get-VMHost).Count } },
-        @{N = 'TotalCpuGhz'; E = { [math]::Round((($_ | Get-VMHost | Measure-Object -Property CpuTotalMhz -Sum).Sum) / 1000, 1) } },
-        @{N = 'TotalMemoryGB'; E = { [math]::Round((($_ | Get-VMHost | Measure-Object -Property MemoryTotalGB -Sum).Sum), 1) } },
+        @{N = 'NumHosts'; E = { ($_ | Get-VMHost -Server $connection).Count } },
+        @{N = 'TotalCpuGhz'; E = { [math]::Round((($_ | Get-VMHost -Server $connection | Measure-Object -Property CpuTotalMhz -Sum).Sum) / 1000, 1) } },
+        @{N = 'TotalMemoryGB'; E = { [math]::Round((($_ | Get-VMHost -Server $connection | Measure-Object -Property MemoryTotalGB -Sum).Sum), 1) } },
         HAEnabled,
         DrsEnabled
 
     $clusterCsvPath = Join-Path $OutputPath "cluster-capacity-$timestamp.csv"
-    $clusterReport | Export-Csv -Path $clusterCsvPath -NoTypeInformation
+    $clusterReport | Export-Csv -LiteralPath $clusterCsvPath -NoTypeInformation
     Write-Host "Cluster capacity CSV: $clusterCsvPath" -ForegroundColor Green
 
     # Full-fidelity JSON dump as source of truth, same as the Ansible version
     $jsonPath = Join-Path $OutputPath "vm-inventory-$timestamp.json"
-    $vmReport | ConvertTo-Json -Depth 5 | Out-File -FilePath $jsonPath -Encoding utf8
+    $vmReport | ConvertTo-Json -Depth 5 | Out-File -LiteralPath $jsonPath -Encoding utf8
     Write-Host "VM inventory JSON: $jsonPath" -ForegroundColor Green
 
     Write-Host "`nDiscovered $($vmReport.Count) VMs across $($clusterReport.Count) cluster(s)." -ForegroundColor Yellow
     Write-Host "Reminder: this captures config/capacity only, not IOPS history." -ForegroundColor Yellow
 }
 finally {
-    if ($global:DefaultVIServer) {
-        Disconnect-VIServer -Server $vCenterServer -Confirm:$false
+    if ($null -ne $connection) {
+        Disconnect-VIServer -Server $connection -Confirm:$false -ErrorAction Stop
     }
 }
