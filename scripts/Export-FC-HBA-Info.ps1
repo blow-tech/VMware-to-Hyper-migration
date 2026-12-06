@@ -22,6 +22,8 @@ param(
     [string]$OutputPath = "./reports"
 )
 
+$ErrorActionPreference = 'Stop'
+$connection = $null
 $cred = Get-Credential -Message "vCenter read-only service account"
 
 if (-not (Test-Path $OutputPath)) {
@@ -31,11 +33,11 @@ if (-not (Test-Path $OutputPath)) {
 $timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
 
 try {
-    Connect-VIServer -Server $vCenterServer -Credential $cred -ErrorAction Stop | Out-Null
+    $connection = Connect-VIServer -Server $vCenterServer -Credential $cred -NotDefault -ErrorAction Stop
 
-    $hbaReport = Get-VMHost | ForEach-Object {
+    $hbaReport = Get-VMHost -Server $connection | ForEach-Object {
         $vmhost = $_
-        Get-VMHostHba -VMHost $vmhost -Type FibreChannel | Select-Object `
+        Get-VMHostHba -Server $connection -VMHost $vmhost -Type FibreChannel | Select-Object `
             @{N = 'ESXiHost'; E = { $vmhost.Name } },
             Device,
             @{N = 'NodeWWN'; E = { "{0:X}" -f $_.NodeWorldWideName } },
@@ -44,13 +46,13 @@ try {
     }
 
     $csvPath = Join-Path $OutputPath "esxi-fc-hba-reference-$timestamp.csv"
-    $hbaReport | Export-Csv -Path $csvPath -NoTypeInformation
+    $hbaReport | Export-Csv -LiteralPath $csvPath -NoTypeInformation
     Write-Host "ESXi FC HBA reference export: $csvPath" -ForegroundColor Green
     Write-Host "Reminder: this is the OLD environment's WWPNs, for naming/pattern reference only." -ForegroundColor Yellow
     Write-Host "New Hyper-V host WWPNs must be pulled separately once HBAs are racked." -ForegroundColor Yellow
 }
 finally {
-    if ($global:DefaultVIServer) {
-        Disconnect-VIServer -Server $vCenterServer -Confirm:$false
+    if ($null -ne $connection) {
+        Disconnect-VIServer -Server $connection -Confirm:$false -ErrorAction Stop
     }
 }
