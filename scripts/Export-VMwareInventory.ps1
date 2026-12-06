@@ -42,28 +42,13 @@ try {
 
     Write-Host "Connected to $vCenterServer. Gathering VM inventory..." -ForegroundColor Cyan
 
-    $vmReport = Get-VM -Server $connection -ErrorAction Stop | Select-Object `
-        Name,
-        PowerState,
-        @{N = 'NumCpu'; E = { $_.NumCpu } },
-        @{N = 'MemoryGB'; E = { [math]::Round($_.MemoryGB, 1) } },
-        @{N = 'ProvisionedGB'; E = { [math]::Round($_.ProvisionedSpaceGB, 1) } },
-        @{N = 'UsedGB'; E = { [math]::Round($_.UsedSpaceGB, 1) } },
-        @{N = 'Cluster'; E = { (Get-Cluster -VM $_ -Server $connection -ErrorAction Stop).Name } },
-        @{N = 'ESXiHost'; E = { $_.VMHost.Name } },
-        @{N = 'GuestOS'; E = { $_.Guest.OSFullName } },
-        @{N = 'IPAddress'; E = { ($_.Guest.IPAddress -join ';') } },
-        @{N = 'Folder'; E = { $_.Folder.Name } },
-        @{N = 'MigrationWave'; E = { '' } },
-        @{N = 'Notes'; E = { '' } }
-
-    $csvPath = Join-Path $OutputPath "vm-inventory-$timestamp.csv"
-    $vmReport | Export-Csv -LiteralPath $csvPath -NoTypeInformation -NoClobber -ErrorAction Stop
-    Write-Host "VM inventory CSV: $csvPath" -ForegroundColor Green
-
     Write-Host "Gathering cluster/host capacity..." -ForegroundColor Cyan
+    $clusterByHostId = @{}
     $clusterReport = @(foreach ($cluster in @(Get-Cluster -Server $connection -ErrorAction Stop)) {
         $hosts = @(Get-VMHost -Location $cluster -Server $connection -ErrorAction Stop)
+        foreach ($esxiHost in $hosts) {
+            $clusterByHostId[$esxiHost.Id] = $cluster.Name
+        }
         [pscustomobject]@{
             Name = $cluster.Name
             NumHosts = $hosts.Count
@@ -73,6 +58,25 @@ try {
             DrsEnabled = $cluster.DrsEnabled
         }
     })
+
+    $vmReport = @(Get-VM -Server $connection -ErrorAction Stop | Select-Object `
+        Name,
+        PowerState,
+        @{N = 'NumCpu'; E = { $_.NumCpu } },
+        @{N = 'MemoryGB'; E = { [math]::Round($_.MemoryGB, 1) } },
+        @{N = 'ProvisionedGB'; E = { [math]::Round($_.ProvisionedSpaceGB, 1) } },
+        @{N = 'UsedGB'; E = { [math]::Round($_.UsedSpaceGB, 1) } },
+        @{N = 'Cluster'; E = { $clusterByHostId[[string]$_.VMHost.Id] } },
+        @{N = 'ESXiHost'; E = { $_.VMHost.Name } },
+        @{N = 'GuestOS'; E = { $_.Guest.OSFullName } },
+        @{N = 'IPAddress'; E = { ($_.Guest.IPAddress -join ';') } },
+        @{N = 'Folder'; E = { $_.Folder.Name } },
+        @{N = 'MigrationWave'; E = { '' } },
+        @{N = 'Notes'; E = { '' } })
+
+    $csvPath = Join-Path $OutputPath "vm-inventory-$timestamp.csv"
+    $vmReport | Export-Csv -LiteralPath $csvPath -NoTypeInformation -NoClobber -ErrorAction Stop
+    Write-Host "VM inventory CSV: $csvPath" -ForegroundColor Green
 
     $clusterCsvPath = Join-Path $OutputPath "cluster-capacity-$timestamp.csv"
     $clusterReport | Export-Csv -LiteralPath $clusterCsvPath -NoTypeInformation -NoClobber -ErrorAction Stop
